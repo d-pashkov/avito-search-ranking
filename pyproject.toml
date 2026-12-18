@@ -1,0 +1,82 @@
+[project]
+name = "tech-task"
+version = "0.1.0"
+description = "Ранжирование объявлений в поисковой выдаче Авито"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "catboost>=1.2.8",
+    "duckdb>=1.2",
+    "numpy==2.5.5",
+    "pandas==3.0.6",
+]
+
+[dependency-groups]
+dev = [
+    "asttokens==3.0.2",
+    "coverage>=7.18.0",
+    "hypothesis>=6.170.35",
+    "pyright[nodejs]>=1.1.414",
+    "pytest>=8.4",
+    "ruff==0.17.5",
+]
+
+[tool.pyright]
+include = ["*.py", "ranking", "tests", "scripts"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+
+[tool.ruff]
+extend-exclude = ["data", "runs", "catboost_info"]
+force-exclude = true
+target-version = "py312"
+line-length = 79
+indent-width = 4
+
+[tool.ruff.format]
+indent-style = "space"
+quote-style = "double"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+
+[tool.tech-task.style]
+signature-indent = 8
+vertical-arguments = 2
+split-conditions-after-operator = true
+separate-multiline-statements = true
+compact-calls = [
+    "cast",
+    "enumerate",
+    "get",
+    "getattr",
+    "isinstance",
+    "issubclass",
+    "max",
+    "min",
+    "range",
+    "round",
+    "setdefault",
+]
+
+[tool.ruff.lint]
+select = ["E9", "F", "B0", "B904", "PIE", "PLE", "ASYNC", "LOG", "T10", "RUF100"]
+
+[project.optional-dependencies]
+notebook = [
+    "ipykernel>=6.29",
+    "matplotlib>=3.9",
+    "nbclient>=0.11.0",
+    "nbformat>=5.11.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["ranking", "scripts"]
+
+[tool.coverage.report]
+show_missing = true
+precision = 2
