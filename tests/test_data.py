@@ -1,3 +1,6 @@
+import gzip
+import math
+
 import duckdb
 import pandas as pd
 import pytest
@@ -8,6 +11,7 @@ from ranking.data import (
     search_starts,
     validate_pairs,
 )
+from scripts.check_data import check_data
 
 
 def csv_bytes(
@@ -86,6 +90,55 @@ def test_replaced_pair():
 
     with pytest.raises(ValueError):
         align_pairs(reference, scores)
+
+
+def test_archive(tmp_path):
+
+    train_csv = csv_bytes(
+        "search_id,item_id,day,pctr,query,title,target",
+        "A,01,0,0.5,phone,case,1",
+        "B,01,0,0.7,watch,clock,1",
+        "A,2,0,0.4,phone,cable,1",
+        "A,10,0,0.4,phone,charger,3",
+        "C,04,1,0.1,,radio,0",
+        "D,01,2,0.3,bike,pump,1",
+    )
+
+    test_csv = csv_bytes(
+        "search_id,item_id,day,pctr,query,title",
+        "Z,01,8,0.3,phone,",
+        "Z,02,8,0.2,phone,case",
+    )
+
+    template = csv_bytes(
+        "search_id,item_id,score",
+        "Z,02,0",
+        "Z,01,0",
+    )
+
+    (tmp_path / "train.csv.gz").write_bytes(gzip.compress(train_csv))
+    (tmp_path / "test.csv.gz").write_bytes(gzip.compress(test_csv))
+    (tmp_path / "sample_submission.csv").write_bytes(template)
+
+    tables = check_data(tmp_path)
+    train = tables["train"]
+    test = tables["test"]
+
+    assert train.loc[0, "opens"] == 3
+    assert train.loc[0, "contacts"] == 1
+    assert train.loc[0, "active_searches"] == 2
+    assert train.loc[1, "active_searches"] == 0
+    assert test.loc[8, "impressions"] == 2
+    assert "active_searches" not in test
+
+    pctr = tables["pctr"]
+    discount = 1 / math.log2(3)
+    expected_a = (1 + 3 * discount + 0.5) / (3 + discount + 0.5)
+
+    assert pctr.loc[0, "ndcg_at_10"] == pytest.approx((expected_a + 1) / 2)
+    assert pd.isna(pctr.loc[1, "ndcg_at_10"])
+    assert pctr.loc["all", "active_searches"] == 3
+    assert pctr.loc["all", "ndcg_at_10"] == pytest.approx((expected_a + 2) / 3)
 
 
 @pytest.mark.parametrize("column", ["search_id", "item_id"])
