@@ -1,10 +1,15 @@
 import json
 import math
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pytest
 
+from ranking.data import (
+    load_test_days,
+)
+from ranking.ensemble import standardize_scores
 from ranking.features import (
     HISTORY_FEATURES,
     build_ranking_features,
@@ -139,3 +144,21 @@ def test_text_corpus_and_query_features():
     pd.testing.assert_frame_equal(
         features.iloc[:4], build_ranking_features(test.iloc[:4], text)
     )
+
+
+def test_normalization_per_search():
+
+    scores = standardize_scores(["A", "B", "A", "C", "C"], [2, 7, 6, 9, 9])
+    np.testing.assert_array_equal(scores, [-1, 0, 1, 0, 0])
+
+
+def test_reject_search_spanning_test_days():
+
+    test = impressions(range(8, 13))
+    test.loc[0, "day"] = 9
+
+    with duckdb.connect() as db:
+        db.register("test", test)
+
+        with pytest.raises(ValueError, match="one day per search"):
+            list(load_test_days(db, ["price"]))
