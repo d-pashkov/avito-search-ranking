@@ -8,6 +8,7 @@ dependencies = [
     "duckdb>=1.2",
     "numpy==2.5.5",
     "pandas==3.0.6",
+    "scikit-learn==1.10.0",
 ]
 
 [dependency-groups]
@@ -42,7 +43,7 @@ skip-magic-trailing-comma = false
 
 [tool.tech-task.style]
 signature-indent = 8
-vertical-arguments = 2
+vertical-arguments = 3
 split-conditions-after-operator = true
 separate-multiline-statements = true
 compact-calls = [
@@ -72,6 +73,7 @@ notebook = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.coverage.run]
 branch = true
