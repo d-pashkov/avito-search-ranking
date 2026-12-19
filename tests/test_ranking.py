@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from ranking.data import (
+    PAIR_KEYS,
     load_test_days,
 )
 from ranking.ensemble import standardize_scores
@@ -17,6 +18,7 @@ from ranking.features import (
 from ranking.text import fit_text
 from scripts import (
     run_features,
+    run_ranking,
 )
 
 
@@ -162,3 +164,78 @@ def test_reject_search_spanning_test_days():
 
         with pytest.raises(ValueError, match="one day per search"):
             list(load_test_days(db, ["price"]))
+
+
+@pytest.fixture
+def data(
+        tmp_path,
+        monkeypatch
+):
+
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "data"
+    folder.mkdir()
+    train = impressions(range(5))
+    train.to_csv(folder / "train.csv.gz", index=False)
+    test = impressions(range(8, 13)).drop(columns="target").iloc[::-1]
+    test.to_csv(folder / "test.csv.gz", index=False)
+
+    test[PAIR_KEYS].iloc[::-1].assign(score=0).to_csv(
+        folder / "sample_submission.csv", index=False
+    )
+
+    (folder / "pack_submission.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "Path(sys.argv[5]).write_bytes(Path(sys.argv[1]).read_bytes())\n"
+    )
+
+    return folder
+
+
+def test_future_answers_only_change_evaluation(data):
+
+    first = run_ranking.main("tune", data)
+    train = impressions(range(5))
+    train.loc[train.day == 3, "target"] = [3, 0, 0, 1]
+    train.to_csv(data / "train.csv.gz", index=False)
+    second = run_ranking.main("tune", data)
+    assert (first / "predictions.csv").read_bytes() == (
+        second / "predictions.csv"
+    ).read_bytes()
+    assert (first / "by_search.csv").read_bytes() != (
+        second / "by_search.csv"
+    ).read_bytes()
+    control = run_ranking.main("control", data)
+    report = json.loads((control / "summary.json").read_text())
+    assert report["days"] == {
+        "train_days": [0, 1, 2],
+        "validation_day": 4,
+    }
+    assert report["active_searches"] == 1
+
+
+def test_final_training_and_packaging(data):
+
+    folder = run_ranking.main("pack", data)
+    summary = json.loads((folder / "summary.json").read_text())
+    assert summary["train_rows"] == 20
+    assert summary["test_searches"] == 5
+    assert summary["prediction_trees"] == 280
+    assert [
+        (p["random_seed"], p["iterations"])
+        for p in summary["parameters"]
+    ] == [(42, 360), (17, 280), (103, 280)]
+    assert all(
+        p["loss_function"] == "QueryRMSE"
+        for p in summary["parameters"]
+    )
+    packed = folder / "submission-top10.txt"
+    assert packed.read_bytes() == (folder / "submission.csv").read_bytes()
+    submission = pd.read_csv(packed, dtype=dict.fromkeys(PAIR_KEYS, "str"))
+
+    pd.testing.assert_frame_equal(
+        submission[PAIR_KEYS], impressions(range(8, 13))[PAIR_KEYS]
+    )
+
+    assert np.isfinite(submission["score"]).all()
+    assert submission.groupby("search_id")["score"].nunique().min() > 1
