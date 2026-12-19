@@ -1,6 +1,7 @@
 from collections import namedtuple
 
 import numpy as np
+import pandas as pd
 
 from ranking.data import (
     available_train_days,
@@ -10,6 +11,7 @@ from ranking.data import (
 )
 from ranking.metrics import (
     load_evaluation_day,
+    ndcg_at_10,
 )
 
 
@@ -24,6 +26,8 @@ ExperimentData = namedtuple(
     "ExperimentData",
     "split train train_target train_starts validation evaluation",
 )
+
+Selection = namedtuple("Selection", "trees result history")
 
 
 def make_split(stage):
@@ -78,4 +82,70 @@ def load_split(
         train_starts=train_starts,
         validation=validation,
         evaluation=evaluation,
+    )
+
+
+def select_trees(
+        model,
+        validation,
+        evaluation,
+        *,
+        period=20,
+        include_rmse=True
+):
+
+    if (
+        isinstance(period, bool) or
+        not isinstance(period, (int, np.integer)) or
+        period <= 0
+    ):
+        raise ValueError("Expected a positive integer evaluation period")
+
+    period = int(period)
+
+    if not evaluation.groups:
+        raise ValueError("No searches with actions to evaluate")
+
+    history = []
+    best_mean = -np.inf
+    best_result = None
+    best_trees = None
+
+    predictions = model.staged_predict(
+        validation,
+        eval_period=period,
+        thread_count=4,
+    )
+
+    for step, scores in enumerate(predictions, start=1):
+        trees = min(step * period, model.tree_count_)
+        result = ndcg_at_10(prepared=evaluation, scores=scores)
+
+        if result.mean is None:
+            raise ValueError("No searches with actions to evaluate")
+
+        row = {
+            "trees": trees,
+            "ndcg_at_10": result.mean,
+        }
+
+        if include_rmse:
+            row["rmse"] = np.sqrt(
+                np.mean(np.square(scores - evaluation.target))
+            )
+
+        history.append(row)
+
+        if result.mean > best_mean:
+            best_mean = result.mean
+            best_trees = trees
+            best_result = result
+
+    if best_result is None:
+        raise ValueError("Model produced no predictions")
+
+    return Selection(
+        trees=best_trees,
+        result=best_result,
+        history=pd.DataFrame(history),
     )
