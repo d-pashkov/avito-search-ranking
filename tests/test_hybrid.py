@@ -1,5 +1,13 @@
-import pytest
+import math
 
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from ranking.hybrid import (
+    network,
+)
 from ranking.hybrid.lexical import (
     columns,
     pair_features,
@@ -35,3 +43,52 @@ def test_query_words_and_numbers():
     assert row["matched_numbers"] == 1
     assert row["extra_numbers"] == 1
     assert row["numbers_exact"] == 0
+
+
+def test_batch_order_and_listwise_probabilities():
+
+    sizes = np.array([3, 2])
+
+    rows, groups = network.indexes(
+        np.array([0, 3]),
+        sizes,
+        np.array([1, 0]),
+    )
+
+    assert rows.tolist() == [3, 4, 0, 1, 2]
+    assert groups.tolist() == [0, 0, 1, 1, 1]
+    scores = torch.tensor([1000.0, 1000.0, 0.0, math.log(2), 0.0])
+
+    probability = network.log_probs(
+        scores,
+        groups,
+        2,
+    ).exp()
+
+    np.testing.assert_allclose(
+        probability.numpy(), [0.5, 0.5, 0.25, 0.5, 0.25]
+    )
+
+    gain = network.ideal_gain(np.array([0, 3, 1, 0, 1]), sizes)
+    np.testing.assert_allclose(gain, [3 + 1 / math.log2(3)] * 3 + [1, 1])
+
+
+def test_standardization_uses_only_training_rows():
+
+    train = pd.DataFrame(
+        {
+            "category": [2, 2],
+            "location_id": [1, 1],
+            "price": [0, 3],
+            "x": [0, 2],
+        }
+    )
+
+    future = train.copy()
+    future["x"] = [1000, np.nan]
+    first, validation, names = network.design(train, future)
+    second, _, _ = network.design(train, train)
+    assert names == ["price", "x"]
+    assert torch.equal(first, second)
+    np.testing.assert_allclose(first.numpy(), [[-1, -1], [1, 1]])
+    assert validation[:, 1].tolist() == [5, -1]
