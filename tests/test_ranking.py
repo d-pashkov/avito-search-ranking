@@ -1,5 +1,7 @@
+import json
 import math
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -8,6 +10,9 @@ from ranking.features import (
     build_ranking_features,
 )
 from ranking.text import fit_text
+from scripts import (
+    run_features,
+)
 
 
 def impressions(days):
@@ -39,6 +44,53 @@ def impressions(days):
             )
 
     return pd.DataFrame(rows)
+
+
+def test_feature_comparison(
+        tmp_path,
+        monkeypatch
+):
+
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "data"
+    folder.mkdir()
+    frame = impressions([0, 1, 3])
+    frame.iloc[::-1].to_csv(folder / "train.csv.gz", index=False)
+
+    output = run_features.main()
+    summary = json.loads((output / "summary.json").read_text())
+    assert summary["train_rows"] == 8
+    assert summary["prediction_trees"] == 80
+    assert list(summary["results"]) == [
+        "b2",
+        "tfidf",
+        "relative",
+        "history",
+        "bm25",
+    ]
+
+    table = pd.read_csv(
+        output / "by_search.csv", dtype={"search_id": "string"}
+    )
+
+    assert table["search_id"].tolist() == ["003"]
+    discounts = 1 / np.log2(np.arange(2, 6))
+    labels = np.array([0, 1, 3, 0])
+    ideal = 3 + discounts[1]
+
+    for name, result in summary["results"].items():
+        scores = np.load(output / f"{name}.npy")
+        order = sorted(range(4), key=lambda i: (-scores[i], i))
+        expected = labels[order] @ discounts / ideal
+        assert table[name].iat[0] == pytest.approx(expected)
+        assert result["ndcg_at_10"] == pytest.approx(expected)
+        assert result["parameters"]["iterations"] == 200
+        assert result["parameters"]["loss_function"] == "PairLogit"
+
+    assert summary["results"]["tfidf"]["features"] == [
+        *summary["results"]["b2"]["features"],
+        "tfidf",
+    ]
 
 
 def test_text_corpus_and_query_features():
