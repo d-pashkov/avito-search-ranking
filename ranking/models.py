@@ -1,3 +1,4 @@
+import numpy as np
 from catboost import (
     CatBoostRanker,
     CatBoostRegressor,
@@ -5,6 +6,30 @@ from catboost import (
 )
 
 from ranking.features import CATEGORICAL_FEATURES
+
+
+def select_pair_rows(
+        features,
+        target,
+        starts
+):
+
+    labels = target.to_numpy()
+
+    lowest = np.minimum.reduceat(labels, starts)
+    highest = np.maximum.reduceat(labels, starts)
+    keep = lowest != highest
+
+    if not keep.any():
+        raise ValueError(
+            "No searches with different targets for pairwise training"
+        )
+
+    sizes = np.diff(starts, append=labels.size).astype(np.intp, copy=False)
+    rows = np.repeat(keep, sizes)
+    group_id = np.repeat(np.flatnonzero(keep), sizes[keep])
+
+    return features.iloc[rows], target.iloc[rows], group_id
 
 
 def fit_model(
