@@ -23,6 +23,7 @@ from ranking.models import (
     fit_model,
     select_pair_rows,
 )
+from scripts import run_experiment
 
 
 @pytest.fixture
@@ -270,3 +271,88 @@ def test_pairwise_with_changed_future_targets(db):
     assert after.by_search["search_id"].tolist() == ["C", "E"]
     assert after.by_search["ndcg"].tolist() == pytest.approx([second_place, 1])
     assert after.mean == pytest.approx((second_place + 1) / 2)
+
+
+def test_pairwise_report(
+        db,
+        run_report
+):
+
+    move_contact(db)
+
+    db.execute("""
+        INSERT INTO train VALUES
+            ('F', '1', 3, 0.3, 3, 200, 1, 7, 11),
+            ('F', '2', 3, 0.5, 1, 900, 1, 7, 12)
+    """)
+
+    summary, history, scores = run_report(db, "b2")
+
+    assert summary["variant"] == "b2"
+    assert summary["parameters"]["loss_function"] == "PairLogit"
+    assert summary["source_rows"] == 9
+    assert summary["train_rows"] == 5
+    assert summary["validation_rows"] == 7
+    assert summary["active_searches"] == 3
+
+    second_place = 1 / math.log2(3)
+    open_before_contact = (1 + 3 * second_place) / (3 + second_place)
+    assert scores["search_id"].tolist() == ["C", "E", "F"]
+    assert scores["pctr"].tolist() == pytest.approx(
+        [1, 1, open_before_contact]
+    )
+    assert scores["b2"].tolist() == pytest.approx([second_place, 1, 1])
+
+    assert history.columns.tolist() == ["ndcg_at_10"]
+    assert history.index.tolist() == list(range(20, 201, 20))
+    ndcg = history["ndcg_at_10"]
+    assert ndcg.iloc[0] < summary["b2"]
+    assert ndcg.iloc[-1] < summary["b2"]
+    assert summary["selected_trees"] == ndcg.idxmax() == 40
+    assert summary["b2"] == pytest.approx(ndcg.max())
+    assert summary["b2"] == pytest.approx(scores["b2"].mean())
+    assert summary["pctr"] == pytest.approx(scores["pctr"].mean())
+    assert summary["delta"] == pytest.approx(
+        (scores["b2"] - scores["pctr"]).mean()
+    )
+
+
+def test_pairwise_report_rejects_reordered_search_ids(
+        db,
+        run_report,
+        monkeypatch,
+        tmp_path
+):
+
+    def select_with_reversed_ids(
+            *args,
+            **kwargs
+    ):
+
+        choice = select_trees(*args, **kwargs)
+        scores = choice.result.by_search
+        scores["search_id"] = scores["search_id"].to_numpy()[::-1]
+
+        return choice
+
+    monkeypatch.setattr(
+        run_experiment,
+        "select_trees",
+        select_with_reversed_ids,
+    )
+
+    with pytest.raises(ValueError, match="search IDs"):
+        run_report(db, "b2")
+
+    assert not any((tmp_path / "runs").glob("b2-*"))
+
+
+def test_unknown_variant_before_loading_data(
+        tmp_path,
+        monkeypatch
+):
+
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match="variant"):
+        run_experiment.main("b3")

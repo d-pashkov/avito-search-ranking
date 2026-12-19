@@ -307,3 +307,40 @@ def test_no_active_searches(db):
             run.validation,
             empty,
         )
+
+
+def test_regression_report(
+        db,
+        run_report
+):
+
+    db.execute("""
+        INSERT INTO train VALUES
+            ('E', '10', 3, 0.5, 3,   0,  2, 7, 12),
+            ('E', '2',  3, 0.5, 1, 900, 30, 7, 12),
+            ('E', '3',  3, 0.5, 0, 900,  2, 7, 11)
+    """)
+
+    summary, history, scores = run_report(db, "b1")
+
+    assert summary["variant"] == "b1"
+    assert summary["parameters"]["loss_function"] == "RMSE"
+    assert summary["source_rows"] == summary["train_rows"] == 4
+    assert history.columns.tolist() == ["ndcg_at_10", "rmse"]
+
+    second_place = 1 / math.log2(3)
+    expected_e = (3 * second_place + 0.5) / (3 + second_place)
+
+    assert scores["search_id"].tolist() == ["C", "E"]
+    assert scores["pctr"].tolist() == pytest.approx([second_place, 1])
+    assert scores["b1"].tolist() == pytest.approx([1, expected_e])
+    assert summary["active_searches"] == len(scores)
+    assert history.index.tolist() == list(range(20, 201, 20))
+    assert summary["selected_trees"] == history["ndcg_at_10"].idxmax() == 20
+    assert summary["b1"] == pytest.approx(history["ndcg_at_10"].max())
+    assert summary["b1"] == pytest.approx(scores["b1"].mean())
+    assert summary["pctr"] == pytest.approx(scores["pctr"].mean())
+    assert summary["delta"] == pytest.approx(
+        (scores["b1"] - scores["pctr"]).mean()
+    )
+    assert 0 < summary["predict_seconds"] <= summary["elapsed_seconds"]
