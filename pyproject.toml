@@ -2,6 +2,7 @@
 name = "tech-task"
 version = "0.1.0"
 description = "Ранжирование объявлений в поисковой выдаче Авито"
+readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "catboost>=1.2.8",
