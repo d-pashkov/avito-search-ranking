@@ -146,6 +146,33 @@ def test_incomplete_weights_fail_without_replacing_files(tmp_path):
     assert path.read_text() == "invalid"
 
 
+def test_training_projection_ignores_unseen_titles():
+
+    from ranking.hybrid.projection import basis
+
+    matrix = np.random.default_rng(42).standard_normal((100, 32))
+    ids = np.array([*range(80), -1, 0, 3])
+    first = basis(matrix, ids)
+    matrix[80:] = 9999
+    second = basis(matrix, ids)
+
+    for left, right in zip(
+        first,
+        second,
+        strict=True,
+    ):
+        np.testing.assert_array_equal(left, right)
+
+    np.testing.assert_allclose(
+        first[0],
+        matrix[:80].mean(axis=0),
+        atol=1e-6,
+    )
+
+    with pytest.raises(ValueError, match="training title"):
+        basis(matrix, np.array([-1]))
+
+
 def test_similarity_excludes_the_current_candidate():
 
     from ranking.hybrid.semantic import affinity
