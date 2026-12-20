@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from ranking.hybrid import (
+    fit,
     network,
 )
 from ranking.hybrid.lexical import (
@@ -43,6 +44,35 @@ def test_query_words_and_numbers():
     assert row["matched_numbers"] == 1
     assert row["extra_numbers"] == 1
     assert row["numbers_exact"] == 0
+
+
+def test_hybrid_training_filters_only_complete_constant_groups(monkeypatch):
+
+    labels = pd.DataFrame(
+        {
+            "day": [0, 0, 0, 1, 1, 3, 3, 3],
+            "search_id": list("AAABBCCD"),
+            "item_id": list("12312121"),
+            "target": [0, 3, 1, 1, 1, 0, 0, 3],
+        }
+    )
+
+    monkeypatch.setattr(
+        fit,
+        "read_block",
+        lambda name: labels,
+    )
+
+    first = fit.split("tune")
+    labels.loc[5:, "target"] = [3, 1, 0]
+    second = fit.split("tune")
+
+    for key in first:
+        np.testing.assert_array_equal(first[key], second[key])
+
+    assert first["rows"].tolist() == [0, 1, 2, 5, 6, 7]
+    assert first["sizes"].tolist() == [3]
+    assert first["valid_sizes"].tolist() == [2, 1]
 
 
 def test_batch_order_and_listwise_probabilities():
