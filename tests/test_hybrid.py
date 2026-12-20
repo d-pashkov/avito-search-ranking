@@ -188,3 +188,51 @@ def test_similarity_excludes_the_current_candidate():
     )
 
     np.testing.assert_allclose(result, [1, 0, 1, 0])
+
+
+def test_buyer_features_respect_searches_and_missing_history():
+
+    from ranking.hybrid.buyer import buyer_features
+
+    frame = pd.DataFrame(
+        {
+            "search_id": ["01", "01", "01", "02"],
+            "price": [99, 199, 100, 19],
+            "pctr": [0.2, 0.1, 0.4, 0.3],
+            "item_age_days": [3, 0.5, 1, 2],
+            "user_logcat_median_view_price_7d": [99, 99, np.nan, 99],
+            "user_logcat_view_share_7d": [0.5, 0.5, 0, 0.5],
+            "user_logcat_views_7d": [4, 4, 0, 4],
+            "user_views_7d": [8, 8, 8, 8],
+            "user_item_views_7d": [2, 0, 0, 1],
+            "user_item_hours_since_view": [24, np.nan, np.nan, 36],
+            "user_logcat_hours_since_view": [24, 24, np.nan, 24],
+        }
+    )
+
+    wallet, reactions, profiles = buyer_features(frame)
+
+    assert wallet.price_equal.iloc[0] == 1
+    assert wallet.price_above_budget.iloc[1] == pytest.approx(math.log(2))
+    assert np.isnan(wallet.price_affordable.iloc[2])
+    assert wallet.fraction_in_budget.tolist() == [0.5, 0.5, 0.5, 1]
+    assert wallet.budget_soft_rank.iloc[3] == pytest.approx(1)
+    assert reactions.new_or_repeat.tolist() == [1, 0.5, 0, 1]
+    assert reactions.prior_view_share.iloc[0] == 0.5
+    assert reactions.recent_views.iloc[0] == pytest.approx(2 * math.exp(-0.5))
+    assert reactions.seen_last_in_category.tolist() == [1, 0, 0, 0]
+    assert profiles.profile_open.tolist() == [1, 0.5, 1, 1]
+    assert profiles.profile_seen.tolist() == [1, 1, 0, 1]
+    assert profiles.profile_fraction.tolist() == [2 / 3, 2 / 3, 1 / 3, 1]
+
+    frame.loc[3, "price"] = 9999
+    changed = buyer_features(frame)
+
+    for before, after in zip(
+        (wallet, reactions, profiles),
+        changed,
+        strict=True,
+    ):
+        pd.testing.assert_frame_equal(before.iloc[:3], after.iloc[:3])
+
+    assert changed[0].fraction_in_budget.iloc[3] == 0
