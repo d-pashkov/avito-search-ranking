@@ -122,3 +122,25 @@ def test_standardization_uses_only_training_rows():
     assert torch.equal(first, second)
     np.testing.assert_allclose(first.numpy(), [[-1, -1], [1, 1]])
     assert validation[:, 1].tolist() == [5, -1]
+
+
+def test_incomplete_weights_fail_without_replacing_files(tmp_path):
+
+    from ranking.hybrid.weights import load
+
+    path = tmp_path / "e5" / "config.json"
+
+    with pytest.raises(RuntimeError, match="config.json"):
+        load(tmp_path, ["e5"])
+
+    path.parent.mkdir()
+    path.write_text("invalid")
+
+    with pytest.raises(RuntimeError, match="config.json"):
+        load(
+            tmp_path,
+            ["e5"],
+            download=True,
+        )
+
+    assert path.read_text() == "invalid"

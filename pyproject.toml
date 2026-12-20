@@ -9,8 +9,11 @@ dependencies = [
     "numpy==2.5.5",
     "pandas==3.0.6",
     "rapidfuzz==4.0.1",
+    "safetensors==0.8.0",
     "scikit-learn==1.10.0",
+    "tokenizers==0.22.2",
     "torch==2.16.0",
+    "transformers==5.12.1",
 ]
 
 [dependency-groups]
