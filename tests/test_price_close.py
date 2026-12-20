@@ -9,6 +9,10 @@ from ranking.hybrid.comparable import (
     comparisons,
     lexical,
 )
+from ranking.hybrid.price import (
+    extra_inputs,
+    merge,
+)
 
 
 def test_price_comparisons_stay_within_each_search():
@@ -111,6 +115,66 @@ def test_aliases_and_model_numbers():
     np.testing.assert_allclose(x.share_query, [1, 2 / 3, 1, 0])
     np.testing.assert_allclose(x.avg_extra, [0, 1 / 3, 0, 1])
     np.testing.assert_allclose(x.avg_token, [5 / 9, 5 / 9, 1 / 3, 1])
+
+
+def test_price_scaling_uses_only_training_rows():
+
+    x = pd.DataFrame(
+        {
+            "first": [1.0, 3.0, 5.0, 8.0],
+            "second": [0.0, np.nan, 1.0, 2.0],
+        }
+    )
+
+    reference = extra_inputs(x, 2).numpy()
+    x.loc[2:, "first"] = np.nan
+    updated = extra_inputs(x, 2).numpy()
+    assert reference.shape == updated.shape == (4, 3)
+    np.testing.assert_array_equal(reference[:2], updated[:2])
+    np.testing.assert_allclose(reference[:, 0], [-1, 1, 3, 5])
+
+
+def test_price_fallback_and_title_bonus():
+
+    sizes = np.array([2, 2, 1])
+
+    ctx = {
+        "valid_starts": np.array([0, 2, 4]),
+        "valid_sizes": sizes,
+    }
+
+    base = np.array([-1.0, 1.0, -1.0, 1.0, 0.0])
+    views = np.array([0.0, 0.0, 1.0, 0.0, 0.0])
+    bonus = np.array([0.25, 0.0, 0.1, 0.0, 0.0])
+
+    raw = {
+        "buyer9": base,
+        "plain": base,
+        "semantic_tree": base / 20,
+        "projection": base,
+        "plain_neural": base,
+        "close": base + bonus,
+    }
+
+    first = merge(
+        ctx,
+        tree=-base,
+        net=base,
+        views=views,
+        **raw,
+    )
+
+    np.testing.assert_allclose(first, [-0.75, 1, 0.1, 0, 0])
+
+    second = merge(
+        ctx,
+        tree=base,
+        net=base,
+        views=views,
+        **raw,
+    )
+
+    np.testing.assert_allclose(second, base + bonus)
 
 
 def test_close_uses_training_center_and_first_top_item():
