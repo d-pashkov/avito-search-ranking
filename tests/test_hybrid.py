@@ -190,6 +190,104 @@ def test_similarity_excludes_the_current_candidate():
     np.testing.assert_allclose(result, [1, 0, 1, 0])
 
 
+def test_calibrated_weights_are_local_to_each_search():
+
+    ctx = {
+        "valid_starts": np.array([0, 2]),
+        "valid_sizes": np.array([2, 1]),
+    }
+
+    result = fit.calibrated(
+        np.array([1.0, 3.0, 100.0]),
+        np.array([0.1, 0.3, 1.0]),
+        ctx,
+    )
+
+    np.testing.assert_allclose(result, [-1.25, 1.25, 0])
+
+
+def test_semantic_branches_use_different_tree_predictions(monkeypatch):
+
+    context = {
+        "valid_starts": np.array([0]),
+        "valid_sizes": np.array([2]),
+    }
+
+    def tree_scores(
+            ctx,
+            blocks,
+            configs,
+            limit
+    ):
+
+        assert limit == 320 and blocks.endswith("cross")
+
+        return np.array([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]])[:, : len(configs)]
+
+    def network_scores(
+            ctx,
+            blocks,
+            seeds
+    ):
+
+        assert seeds == (42, 17, 103)
+        if blocks.endswith("projected_e5"):
+            return np.array([2.0, 0.0])
+
+        return np.array([0.0, 2.0])
+
+    monkeypatch.setattr(
+        fit,
+        "tree_scores",
+        tree_scores,
+    )
+
+    monkeypatch.setattr(
+        fit,
+        "network_scores",
+        network_scores,
+    )
+
+    results = fit.semantic_scores(context, "both")
+    np.testing.assert_allclose(results["projection"], [-1.75, 1.75])
+    np.testing.assert_allclose(results["direct"], [-8.25, 8.25])
+    np.testing.assert_allclose(results["both"], [-5, 5])
+
+    for name in ("projection", "direct"):
+        single = fit.semantic_scores(context, name)
+        assert list(single) == [name]
+        np.testing.assert_array_equal(single[name], results[name])
+
+
+def test_revisit_changes_only_searches_with_previous_views():
+
+    ctx = {
+        "valid_starts": np.array([0, 2, 4]),
+        "valid_sizes": np.array([2, 2, 1]),
+    }
+
+    scores = np.array([2.0, 6.0, 2.0, 6.0, 3.0])
+    fallback = np.array([9.0, 0.0, 9.0, 0.0, 1.0])
+    views = np.array([0.0, 0.0, 1.0, 0.0, 0.0])
+
+    result = fit.adjust_revisit(
+        scores,
+        fallback,
+        ctx,
+        views,
+    )
+
+    np.testing.assert_array_equal(result, [-1.0, 1.0, 0.0, 0.0, 0.0])
+
+    with pytest.raises(ValueError, match="views"):
+        fit.adjust_revisit(
+            scores,
+            fallback,
+            ctx,
+            views[:-1],
+        )
+
+
 def test_buyer_features_respect_searches_and_missing_history():
 
     from ranking.hybrid.buyer import buyer_features
@@ -236,3 +334,55 @@ def test_buyer_features_respect_searches_and_missing_history():
         pd.testing.assert_frame_equal(before.iloc[:3], after.iloc[:3])
 
     assert changed[0].fraction_in_budget.iloc[3] == 0
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_seeds"),
+    [
+        ("buyer", (42, 17, 103)),
+        ("buyer9", (42, 17, 103, 7, 2026, 123, 1001, 128, 2027)),
+    ],
+)
+def test_buyer_replaces_only_the_direct_network(
+        monkeypatch,
+        model,
+        expected_seeds
+):
+
+    ctx = {
+        "valid_starts": np.array([0]),
+        "valid_sizes": np.array([2]),
+    }
+
+    def predict(
+            context,
+            blocks,
+            seeds
+    ):
+
+        assert context is ctx
+        if blocks.endswith("projected_e5"):
+            assert seeds == (42, 17, 103)
+
+            return np.array([2.0, 0.0])
+
+        assert seeds == expected_seeds
+        assert blocks.endswith("cross wallet reactions profiles")
+
+        return np.array([4.0, 0.0])
+
+    monkeypatch.setattr(
+        fit,
+        "tree_scores",
+        lambda *args: np.array([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]]),
+    )
+
+    monkeypatch.setattr(
+        fit,
+        "network_scores",
+        predict,
+    )
+
+    scores = fit.semantic_scores(ctx, model)
+    np.testing.assert_allclose(scores["projection"], [-1.75, 1.75])
+    np.testing.assert_allclose(scores["buyer_semantic"], [-3.875, 3.875])

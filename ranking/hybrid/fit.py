@@ -1,3 +1,5 @@
+import sys
+
 import duckdb
 import numpy as np
 import pandas as pd
@@ -23,6 +25,7 @@ BASE = "base rel hist tfidf bm25"
 COMMON = BASE + " age competition textrel personal numbers words length"
 CONTEXT = COMMON + " pricing intent"
 SEEDS = (42, 17, 103)
+BUYER_SEEDS = (*SEEDS, 7, 2026, 123, 1001, 128, 2027)
 
 
 def read_block(name):
@@ -251,3 +254,205 @@ def plain(
         ctx["valid_starts"],
         ctx["valid_sizes"],
     ).mean(axis=1)
+
+
+SEMANTIC = " e5 semrel consensus cross"
+PROJECTION = " centered_e5 product_e5 projected_e5"
+
+
+def calibrated(
+        neural,
+        trees,
+        ctx
+):
+
+    values = np.column_stack([neural, neural, neural, trees])
+    starts = ctx["valid_starts"]
+    sizes = ctx["valid_sizes"]
+
+    means = (
+        np.add.reduceat(
+            values,
+            starts,
+            axis=0,
+        )
+        / sizes[:, None]
+    )
+
+    values -= np.repeat(
+        means,
+        sizes,
+        axis=0,
+    )
+
+    values[:, -1] *= 20
+
+    return values.mean(axis=1)
+
+
+def combine_branches(
+        projection,
+        direct
+):
+
+    if projection.shape != direct.shape:
+        raise ValueError("Mismatched semantic predictions")
+
+    return (projection + direct) * 0.5
+
+
+def buyer_scores(
+        ctx,
+        projection,
+        tree,
+        seeds
+):
+
+    personal = network_scores(
+        ctx,
+        CONTEXT + SEMANTIC + " wallet reactions profiles",
+        seeds,
+    )
+
+    direct = calibrated(
+        personal,
+        tree,
+        ctx,
+    )
+
+    return combine_branches(projection=projection, direct=direct)
+
+
+def semantic_scores(
+        ctx,
+        choice
+):
+
+    seeds = SEEDS[:1] if choice == "direct" else SEEDS
+
+    trees = tree_scores(
+        ctx,
+        BASE + SEMANTIC,
+        [(seed, 320) for seed in seeds],
+        320,
+    )
+
+    results = {}
+    if choice != "direct":
+        projected = network_scores(
+            ctx,
+            CONTEXT + PROJECTION,
+            SEEDS,
+        )
+
+        results["projection"] = calibrated(
+            projected,
+            trees.mean(axis=1),
+            ctx,
+        )
+
+    if choice == "buyer9":
+        results["semantic_tree"] = trees[:, 0]
+
+    if choice in ("buyer", "buyer9"):
+        results["buyer_semantic"] = buyer_scores(
+            ctx,
+            projection=results["projection"],
+            tree=trees[:, 0],
+            seeds=BUYER_SEEDS if choice == "buyer9" else SEEDS,
+        )
+
+        return results
+
+    if choice != "projection":
+        direct = network_scores(
+            ctx,
+            CONTEXT + SEMANTIC,
+            SEEDS,
+        )
+
+        results["direct"] = calibrated(
+            direct,
+            trees[:, 0],
+            ctx,
+        )
+
+    if len(results) == 2:
+        results["both"] = combine_branches(
+            results["projection"], results["direct"]
+        )
+
+    return results
+
+
+def adjust_revisit(
+        semantic,
+        fallback,
+        ctx,
+        views
+):
+
+    starts = ctx["valid_starts"]
+    sizes = ctx["valid_sizes"]
+    if semantic.shape != fallback.shape or semantic.shape != views.shape:
+        raise ValueError("Mismatched predictions and views")
+
+    repeat = np.repeat(np.maximum.reduceat(views > 0, starts), sizes)
+
+    current = normalize(
+        semantic[:, None],
+        starts,
+        sizes,
+    ).ravel()
+
+    backup = normalize(
+        fallback[:, None],
+        starts,
+        sizes,
+    ).ravel()
+
+    return np.where(
+        repeat,
+        (current + backup) * 0.5,
+        current,
+    )
+
+
+def fit(
+        stage,
+        choice
+):
+
+    ctx = split(stage)
+    if choice == "plain":
+        results = {"plain": plain(ctx)}
+    else:
+        results = semantic_scores(ctx, choice)
+
+    if choice in ("projected", "buyer", "buyer9"):
+        semantic = results[
+            "both" if choice == "projected" else "buyer_semantic"
+        ]
+
+        results["plain"] = plain(ctx, save_components=choice == "buyer9")
+        views = read_block("hist")["user_item_views_7d"].fillna(0).to_numpy()
+
+        results[choice] = adjust_revisit(
+            semantic=semantic,
+            fallback=results["plain"],
+            ctx=ctx,
+            views=views[-len(semantic) :],
+        )
+
+    for name, scores in results.items():
+        if (
+            scores.shape != (ctx["valid_sizes"].sum(),) or
+            not np.isfinite(scores).all()
+        ):
+            raise ValueError(f"Invalid scores for {name}")
+
+        np.save(name + ".npy", scores)
+
+
+if __name__ == "__main__":
+    fit(sys.argv[1], sys.argv[2])
