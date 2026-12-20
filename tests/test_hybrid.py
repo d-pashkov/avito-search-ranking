@@ -144,3 +144,20 @@ def test_incomplete_weights_fail_without_replacing_files(tmp_path):
         )
 
     assert path.read_text() == "invalid"
+
+
+def test_similarity_excludes_the_current_candidate():
+
+    from ranking.hybrid.semantic import affinity
+
+    vectors = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
+    weights = np.array([1.0, 0.0, 1.0, 1.0])
+
+    result = affinity(
+        vectors,
+        weights,
+        np.array([0, 3]),
+        np.array([3, 1]),
+    )
+
+    np.testing.assert_allclose(result, [1, 0, 1, 0])
